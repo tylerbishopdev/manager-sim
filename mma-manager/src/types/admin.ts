@@ -46,6 +46,7 @@ export interface ScenarioTrigger {
 export interface ScenarioChoice {
   label: string;
   effects: ScenarioEffect[];
+  followUpText?: string;
 }
 
 export interface ScenarioEffect {
@@ -150,6 +151,7 @@ export interface GameSettings {
   maxRosterSize: number;       // default: 12
   eventChanceWeekly: number;   // default: 35 (%)
   eventChanceDaily: number;    // default: 10 (%)
+  dailyActionPoints: number;   // default: 3
 }
 
 /** Fighter tier definition for procedural generation */
@@ -208,6 +210,7 @@ export function createDefaultGameSettings(): GameSettings {
     maxRosterSize: 12,
     eventChanceWeekly: 35,
     eventChanceDaily: 10,
+    dailyActionPoints: 3,
   };
 }
 

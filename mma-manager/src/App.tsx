@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import type { Screen, ManagerCharacter } from './types';
-import { useGameStore } from './store/gameStore';
+import { useGameStore, hasSavedGame, getSavedGameSummary } from './store/gameStore';
+import { useAdminStore } from './store/adminStore';
 import TitleScreen from './components/TitleScreen';
 import CharacterSelect from './components/CharacterSelect';
 import CharacterCreator from './components/CharacterCreator';
@@ -11,11 +12,31 @@ import AdminPanel from './components/admin/AdminPanel';
 export default function App() {
   const [screen, setScreen] = useState<Screen>('title');
   const [selectedManager, setSelectedManager] = useState<ManagerCharacter | null>(null);
-  const { gameStarted, startGame } = useGameStore();
+  const { gameStarted, startGame, loadSavedGame, returnToTitle } = useGameStore();
+
+  // Sync admin / game builder content on startup so live bundles work for players
+  useEffect(() => {
+    useAdminStore.getState().initFromApi();
+  }, []);
+
+  const handleOpenBuilderFromGame = () => {
+    returnToTitle();
+    setScreen('admin');
+  };
+
+  const handleReturnTitleFromGame = () => {
+    returnToTitle();
+    setScreen('title');
+  };
 
   // If game is running, render the gameplay
   if (gameStarted) {
-    return <GameScreen />;
+    return (
+      <GameScreen
+        onOpenBuilder={handleOpenBuilderFromGame}
+        onReturnTitle={handleReturnTitleFromGame}
+      />
+    );
   }
 
   const handleSelectPreset = (char: ManagerCharacter) => {
@@ -34,11 +55,20 @@ export default function App() {
     }
   };
 
+  const handleContinue = () => {
+    loadSavedGame();
+  };
+
+  const saveSummary = getSavedGameSummary();
+
   switch (screen) {
     case 'title':
       return (
         <TitleScreen
           onStart={() => setScreen('select')}
+          onContinue={handleContinue}
+          hasSave={hasSavedGame()}
+          saveSummary={saveSummary}
           onAdmin={() => setScreen('admin')}
         />
       );
