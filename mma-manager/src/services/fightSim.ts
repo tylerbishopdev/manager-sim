@@ -1,8 +1,19 @@
-import type { Fighter, FightRound, FightRoundEvent, FightOutcome, FightResult, FightEarnings, ScheduledFight, InjuryStatus } from '../types/gameplay';
-import { getCommentaryPool } from './contentResolver';
+import type {
+  Fighter,
+  FightRound,
+  FightRoundEvent,
+  FightOutcome,
+  FightResult,
+  FightEarnings,
+  ScheduledFight,
+  InjuryStatus,
+  SponsorDeal,
+} from '../types/gameplay';
+import { getCommentaryPool, getGameSettings } from './contentResolver';
 import type { CommentaryCategory } from '../types/admin';
 
 function pick<T>(arr: T[]): T {
+  if (arr.length === 0) throw new Error('pick() called on empty array');
   return arr[Math.floor(Math.random() * arr.length)];
 }
 
@@ -13,7 +24,12 @@ function fillTemplate(template: string, attacker: string, defender: string): str
 // ── Commentary helpers (resolved per fight) ──────────────
 
 function getLines(cat: CommentaryCategory): string[] {
-  return getCommentaryPool()[cat];
+  const lines = getCommentaryPool()[cat];
+  if (!lines || lines.length === 0) {
+    // Fallback so fight never crashes on missing commentary
+    return [`{attacker} engages {defender}!`];
+  }
+  return lines;
 }
 
 // ── Round Simulation ─────────────────────────────────────
@@ -120,7 +136,17 @@ function simulateRound(
 
 // ── Full Fight Simulation ────────────────────────────────
 
-export function simulateFight(fight: ScheduledFight, playerFighter: Fighter): FightOutcome {
+export interface FightSimOptions {
+  hasCutman?: boolean;
+  charisma?: number;
+  activeSponsors?: SponsorDeal[];
+}
+
+export function simulateFight(
+  fight: ScheduledFight,
+  playerFighter: Fighter,
+  options?: FightSimOptions,
+): FightOutcome {
   const f1 = playerFighter;
   const f2 = fight.opponent;
   const rounds: FightRound[] = [];
@@ -159,22 +185,26 @@ export function simulateFight(fight: ScheduledFight, playerFighter: Fighter): Fi
     result = totalF1 === totalF2 ? 'draw' : 'decision';
   }
 
-  // Earnings calculation
+  // Earnings calculation (uses active sponsors when present)
   const won = playerWon;
-  const earnings = calculateEarnings(fight, f1, won);
+  const earnings = calculateEarnings(fight, f1, won, options?.activeSponsors);
 
-  // Injury roll
+  // Injury roll (scales with GameSettings.injuryChance and Cutman staff)
+  const settings = getGameSettings();
+  const baseInjScale = Math.max(0.25, (settings.injuryChance || 15) / 15);
+  const cutmanScale = options?.hasCutman ? 0.5 : 1;
   const injuryRoll = Math.random();
   let injury: InjuryStatus = 'none';
-  if (!won && injuryRoll < 0.3) injury = 'minor';
-  if (!won && injuryRoll < 0.1) injury = 'major';
-  if (won && injuryRoll < 0.1) injury = 'minor';
+  if (!won && injuryRoll < 0.08 * baseInjScale * cutmanScale) injury = 'major';
+  else if (!won && injuryRoll < 0.28 * baseInjScale * cutmanScale) injury = 'minor';
+  else if (won && injuryRoll < 0.1 * baseInjScale * cutmanScale) injury = 'minor';
 
   // Fame/ranking change
+  const charismaBoost = options?.charisma ? Math.max(0, options.charisma - 5) : 0;
   const fameGain = won
-    ? fight.prestige * 3 + (fight.isMainEvent ? 10 : 0)
-    : -(fight.prestige);
-  const rankingChange = won ? -Math.ceil(fight.prestige / 3) : 2;
+    ? fight.prestige * 3 + (fight.isMainEvent ? 10 : 0) + charismaBoost
+    : -fight.prestige;
+  const rankingChange = won ? Math.ceil(fight.prestige / 2) : -2;
 
   return {
     fightId: fight.id,
@@ -190,23 +220,33 @@ export function simulateFight(fight: ScheduledFight, playerFighter: Fighter): Fi
   };
 }
 
-function calculateEarnings(fight: ScheduledFight, fighter: Fighter, won: boolean): FightEarnings {
+function calculateEarnings(
+  fight: ScheduledFight,
+  fighter: Fighter,
+  won: boolean,
+  activeSponsors?: SponsorDeal[],
+): FightEarnings {
   const basePurse = fight.basePurse;
   const winBonus = won ? Math.floor(basePurse * 0.5) : 0;
 
   // PPV: only if main event
   const ppvBuys = fight.isMainEvent ? Math.floor(50000 + fighter.fame * 1000 + Math.random() * 20000) : 0;
-  const ppvRevenue = Math.floor(ppvBuys * 50 * (fight.ppvPoints / 100)); // $50 per buy × fighter's points %
+  const ppvRevenue = Math.floor(ppvBuys * 50 * (fight.ppvPoints / 100));
 
   // Ticket revenue
   const gateTotal = fight.prestige * 10000 + Math.floor(Math.random() * 20000);
   const ticketRevenue = Math.floor(gateTotal * (fight.ticketRevenueSplit / 100));
 
-  // Sponsor bonuses
-  const sponsorBonuses = won ? Math.floor(fight.prestige * 200) : 0;
+  // Real sponsor fight bonuses (fallback to small merch bonus if none yet)
+  const realSponsorSum = (activeSponsors ?? [])
+    .filter((s) => s.requirementMet && s.weeksLeft > 0)
+    .reduce((sum, s) => sum + s.fightBonus, 0);
+  const sponsorBonuses = realSponsorSum > 0
+    ? (won ? realSponsorSum : Math.floor(realSponsorSum * 0.4))
+    : (won ? Math.floor(fight.prestige * 150) : 0);
 
-  // Medical costs (higher if lost / injured)
-  const medicalCosts = won ? rng(100, 500) : rng(500, 2000);
+  // Medical costs (higher if lost)
+  const medicalCosts = won ? rng(100, 350) : rng(350, 1200);
 
   const total = basePurse + winBonus + ppvRevenue + ticketRevenue + sponsorBonuses - medicalCosts;
 

@@ -2,34 +2,44 @@ import { useState } from 'react';
 import { useGameStore } from '../../store/gameStore';
 import { generateFighter } from '../../services/fighterGen';
 import StatBar from '../StatBar';
+import FighterAvatar from './FighterAvatar';
 import type { Fighter } from '../../types/gameplay';
 
 export default function ScoutPanel() {
   const { gameState, manager, setScreen, addFighter, spendMoney, pushDialog } = useGameStore();
   if (!gameState || !manager) return null;
 
-  // Generate pool of available fighters based on manager scouting skill
+  const hasStaffScout = gameState.gym.staff.scout;
+
+  // Generate pool based on manager scouting, connections, and hired Scout staff
   const [pool] = useState<Fighter[]>(() => {
-    const tiers = manager.scouting >= 7
-      ? ['local', 'regional', 'national'] as const
-      : manager.scouting >= 4
-        ? ['scrub', 'local', 'regional'] as const
-        : ['scrub', 'local'] as const;
-    return Array.from({ length: 4 + Math.floor(manager.connections / 3) }, () =>
-      generateFighter({ tier: tiers[Math.floor(Math.random() * tiers.length)] })
+    const tiers =
+      hasStaffScout || manager.scouting >= 7
+        ? (['local', 'regional', 'national'] as const)
+        : manager.scouting >= 4
+          ? (['scrub', 'local', 'regional'] as const)
+          : (['scrub', 'local'] as const);
+    const count = 4 + Math.floor(manager.connections / 3) + (hasStaffScout ? 2 : 0);
+    return Array.from({ length: count }, () =>
+      generateFighter({ tier: tiers[Math.floor(Math.random() * tiers.length)] }),
     );
   });
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(pool[0]?.id ?? null);
   const [scouted, setScouted] = useState<Set<string>>(new Set());
 
   const selected = pool.find((f) => f.id === selectedId);
-  const scoutCost = Math.max(0, 200 - manager.scouting * 20); // free at scouting 10
+  const rawScoutCost = Math.max(0, 200 - manager.scouting * 20);
+  const scoutCost = hasStaffScout ? Math.floor(rawScoutCost * 0.5) : rawScoutCost;
+
+  // Negotiation discount on signing bonus (up to 25% off)
+  const negotiationMult = Math.max(0.75, 1 - Math.max(0, manager.negotiation - 5) * 0.05);
+  const getSigningBonus = (f: Fighter) => Math.round(f.salary * 2 * negotiationMult);
 
   const handleScout = (f: Fighter) => {
     if (scouted.has(f.id)) return;
-    if (!spendMoney(scoutCost)) {
-      pushDialog({ speaker: 'SCOUT', text: `Need $${scoutCost} to scout. You're short.` });
+    if (scoutCost > 0 && !spendMoney(scoutCost)) {
+      pushDialog({ speaker: 'SCOUT', text: `Need $${scoutCost} to run a background report.` });
       return;
     }
     setScouted(new Set(scouted).add(f.id));
@@ -37,12 +47,18 @@ export default function ScoutPanel() {
 
   const handleSign = (f: Fighter) => {
     if (gameState.fighters.length >= gameState.gym.maxFighters) {
-      pushDialog({ speaker: 'SYSTEM', text: 'Roster is full! Upgrade your gym for more slots.' });
+      pushDialog({
+        speaker: 'SYSTEM',
+        text: `Roster is full (${gameState.fighters.length}/${gameState.gym.maxFighters})! Upgrade your gym in GYM for more slots.`,
+      });
       return;
     }
-    const signingBonus = f.salary * 2;
+    const signingBonus = getSigningBonus(f);
     if (!spendMoney(signingBonus)) {
-      pushDialog({ speaker: 'SCOUT', text: `Need $${signingBonus} signing bonus. Can't afford it.` });
+      pushDialog({
+        speaker: 'SCOUT',
+        text: `Need $${signingBonus.toLocaleString()} signing bonus. Book a fight or hit VISIT for cash!`,
+      });
       return;
     }
     const signed: Fighter = {
@@ -51,60 +67,74 @@ export default function ScoutPanel() {
       signedDay: gameState.day,
     };
     addFighter(signed);
-    pushDialog({ speaker: 'SCOUT', text: `${f.name} SIGNED! Welcome to the team.` });
+    pushDialog({
+      speaker: 'SCOUT',
+      text: `${f.name} SIGNED for ${signed.contractWeeksLeft} weeks! Welcome to the camp!`,
+    });
     setScreen('overworld');
   };
 
   return (
-    <div className="scanlines" style={{
-      position: 'fixed', inset: 0,
-      background: 'rgba(10, 10, 26, 0.97)',
-      zIndex: 40,
-      display: 'flex',
-      fontFamily: '"Press Start 2P", monospace',
-    }}>
+    <div className="scanlines game-panel scout-layout">
       {/* Left: Fighter list */}
-      <div style={{ flex: '0 0 320px', padding: 20, borderRight: '2px solid #222', overflow: 'auto' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <h2 style={{ fontSize: 12, color: '#d4a017', letterSpacing: 3 }}>SCOUT</h2>
-          <button className="btn-outline" onClick={() => setScreen('overworld')}>✕</button>
+      <div className="scout-sidebar">
+        <div className="game-panel-header" style={{ marginBottom: 10 }}>
+          <h2 className="game-panel-title" style={{ fontSize: 12 }}>
+            SCOUT
+          </h2>
+          <button className="btn-outline" onClick={() => setScreen('overworld')}>
+            ✕
+          </button>
         </div>
-        <div style={{ fontSize: 7, color: '#666', marginBottom: 12 }}>
-          Scout cost: ${scoutCost} | Roster: {gameState.fighters.length}/{gameState.gym.maxFighters}
+        <div style={{ fontSize: 7, color: '#9ca3af', marginBottom: 12, lineHeight: 1.7 }}>
+          Scout Report: ${scoutCost} {hasStaffScout ? '(50% Staff Disc.)' : ''}
+          <br />
+          Roster: {gameState.fighters.length}/{gameState.gym.maxFighters} • Bank: $
+          {gameState.money.toLocaleString()}
         </div>
 
-        {pool.map((f) => (
-          <div
-            key={f.id}
-            onClick={() => setSelectedId(f.id)}
-            style={{
-              border: `2px solid ${selectedId === f.id ? '#d4a017' : '#333'}`,
-              padding: 10, marginBottom: 6, cursor: 'pointer',
-              background: selectedId === f.id ? 'rgba(212,160,23,0.1)' : '#12122a',
-            }}
-          >
-            <div style={{ fontSize: 8, color: '#d4a017' }}>{f.name}</div>
-            <div style={{ fontSize: 7, color: '#888' }}>
-              {f.weightClass.toUpperCase()} • {f.wins}W-{f.losses}L • ${f.salary}/wk
+        <div className="scout-list">
+          {pool.map((f) => (
+            <div
+              key={f.id}
+              onClick={() => setSelectedId(f.id)}
+              className={`scout-list-item${selectedId === f.id ? ' scout-list-item--active' : ''}`}
+            >
+              <FighterAvatar fighter={f} size={44} cornerColor={selectedId === f.id ? '#f0d060' : '#4b5563'} />
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontSize: 8, color: '#f0d060', marginBottom: 3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {f.name}
+                </div>
+                <div style={{ fontSize: 7, color: '#9ca3af' }}>
+                  {f.weightClass.toUpperCase()} • {f.wins}W-{f.losses}L • ${f.salary}/wk
+                </div>
+              </div>
             </div>
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
 
       {/* Right: Selected fighter details */}
-      <div style={{ flex: 1, padding: 24, overflow: 'auto' }}>
+      <div className="scout-detail">
         {selected ? (
           <>
-            <div style={{ fontSize: 12, color: '#d4a017', marginBottom: 4, letterSpacing: 2 }}>
-              {selected.name}
-            </div>
-            <div style={{ fontSize: 8, color: '#888', marginBottom: 16 }}>
-              "{selected.nickname}" • {selected.weightClass.toUpperCase()} •{' '}
-              {selected.personality.toUpperCase()} • {selected.wins}W-{selected.losses}L
+            <div style={{ display: 'flex', gap: 16, alignItems: 'center', marginBottom: 18, flexWrap: 'wrap' }}>
+              <FighterAvatar fighter={selected} size={84} cornerColor="#d4a017" />
+              <div>
+                <div style={{ fontSize: 12, color: '#f0d060', marginBottom: 6, letterSpacing: 1 }}>
+                  {selected.name}
+                </div>
+                <div style={{ fontSize: 8, color: '#9ca3af', lineHeight: 1.7 }}>
+                  "{selected.nickname}" • {selected.weightClass.toUpperCase()}
+                  <br />
+                  {selected.personality.toUpperCase()} • {selected.wins}W-{selected.losses}L • Fame{' '}
+                  {selected.fame}
+                </div>
+              </div>
             </div>
 
             {/* Stats */}
-            <div style={{ marginBottom: 16, display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div style={{ marginBottom: 18, display: 'flex', flexDirection: 'column', gap: 5, maxWidth: 420 }}>
               <StatBar label="STRIKING" value={selected.stats.striking} />
               <StatBar label="GRAPPLING" value={selected.stats.grappling} />
               <StatBar label="CARDIO" value={selected.stats.conditioning} />
@@ -113,11 +143,11 @@ export default function ScoutPanel() {
 
             {/* Potential (if scouted) */}
             {scouted.has(selected.id) ? (
-              <div style={{ marginBottom: 16 }}>
-                <div style={{ fontSize: 8, color: '#f0d060', marginBottom: 6, letterSpacing: 2 }}>
-                  ★ POTENTIAL (SCOUTED)
+              <div style={{ marginBottom: 18, maxWidth: 420 }}>
+                <div style={{ fontSize: 8, color: '#f0d060', marginBottom: 8, letterSpacing: 2 }}>
+                  ★ HIDDEN POTENTIAL (SCOUTED)
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                   <StatBar label="STR POT" value={selected.potential.striking} />
                   <StatBar label="GRP POT" value={selected.potential.grappling} />
                   <StatBar label="CRD POT" value={selected.potential.conditioning} />
@@ -128,26 +158,33 @@ export default function ScoutPanel() {
               <button
                 className="btn-outline"
                 onClick={() => handleScout(selected)}
-                style={{ marginBottom: 16 }}
+                style={{ marginBottom: 18 }}
               >
-                SCOUT (${scoutCost})
+                REVEAL POTENTIAL (${scoutCost})
               </button>
             )}
 
             {/* Contract info */}
-            <div style={{ fontSize: 8, color: '#888', marginBottom: 16, lineHeight: 2 }}>
-              Asking salary: ${selected.salary}/wk<br />
-              Signing bonus: ${selected.salary * 2}<br />
-              Fight bonus: {selected.fightBonus}% of purse<br />
+            <div className="game-card" style={{ maxWidth: 420, marginBottom: 18, fontSize: 8, color: '#cbd5e1', lineHeight: 2 }}>
+              <div>Asking salary: ${selected.salary.toLocaleString()}/wk</div>
+              <div>
+                Signing bonus: ${getSigningBonus(selected).toLocaleString()}
+                {negotiationMult < 1 && (
+                  <span style={{ color: '#4ade80' }}> (Negotiation discount!)</span>
+                )}
+              </div>
+              <div>
+                Contract length: {8 + Math.floor(manager.negotiation * 1.5)} weeks • {selected.fightBonus}% purse share
+              </div>
             </div>
 
             <button className="btn-gold" onClick={() => handleSign(selected)}>
-              SIGN FIGHTER (${selected.salary * 2})
+              SIGN FIGHTER (${getSigningBonus(selected).toLocaleString()})
             </button>
           </>
         ) : (
-          <div style={{ fontSize: 9, color: '#555', textAlign: 'center', marginTop: 60 }}>
-            Select a fighter to view details
+          <div style={{ fontSize: 9, color: '#6b7280', textAlign: 'center', marginTop: 60 }}>
+            Select a prospect to view details
           </div>
         )}
       </div>

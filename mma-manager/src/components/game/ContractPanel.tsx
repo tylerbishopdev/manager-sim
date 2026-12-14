@@ -3,48 +3,71 @@ import { useGameStore } from '../../store/gameStore';
 import { generateOpponent } from '../../services/fighterGen';
 import { getVenuePool } from '../../services/contentResolver';
 import type { ScheduledFight } from '../../types/gameplay';
+import FighterAvatar from './FighterAvatar';
 
-
-function pick<T>(arr: T[]): T { return arr[Math.floor(Math.random() * arr.length)]; }
-function rng(min: number, max: number) { return Math.floor(Math.random() * (max - min + 1)) + min; }
+function pick<T>(arr: T[]): T {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+function rng(min: number, max: number) {
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}
 
 export default function ContractPanel() {
   const { gameState, manager, setScreen, addFight, pushDialog } = useGameStore();
   if (!gameState || !manager) return null;
 
   const availableFighters = gameState.fighters.filter(
-    (f) => f.injury === 'none' && !gameState.schedule.some((s) => s.fighterId === f.id)
+    (f) => f.injury === 'none' && !gameState.schedule.some((s) => s.fighterId === f.id),
   );
 
-  // Generate available fight offers using admin venue pool
+  // Negotiation perk boosts purse & ticket split
+  const negBonusMult = 1 + Math.max(0, manager.negotiation - 5) * 0.04;
+  const negGateBonus = Math.max(0, manager.negotiation - 5) * 2;
+
   const [offers] = useState(() => {
     const venuePool = getVenuePool();
-    // Filter venues the gym's reputation qualifies for
-    const eligible = venuePool.filter((v) => (v.minReputation ?? 0) <= (gameState?.gym.reputation ?? 0));
+    const eligible = venuePool.filter(
+      (v) => (v.minReputation ?? 0) <= (gameState?.gym.reputation ?? 0),
+    );
     const vPool = eligible.length > 0 ? eligible : venuePool;
 
-    const count = 2 + Math.floor(manager.connections / 3);
+    const count = 3 + Math.floor(manager.connections / 3);
     return Array.from({ length: count }, (_, i) => {
       const venueTemplate = pick(vPool);
-      const prestige = Math.min(10, Math.max(1, venueTemplate.prestige ?? rng(1, 3 + Math.floor(manager.connections / 2))));
-      const isMain = (venueTemplate.ppvAvailable && prestige >= 7 && Math.random() < 0.3) || (prestige >= 7 && Math.random() < 0.3);
+      const prestige = Math.min(
+        10,
+        Math.max(1, venueTemplate.prestige ?? rng(1, 3 + Math.floor(manager.connections / 2))),
+      );
+      const isMain =
+        (venueTemplate.ppvAvailable && prestige >= 7 && Math.random() < 0.35) ||
+        (prestige >= 7 && Math.random() < 0.3);
+      const rawPurse = venueTemplate.basePurse ?? prestige * 500 + rng(500, 2000);
+      const basePurse = Math.round(rawPurse * negBonusMult);
+      const rawGate = venueTemplate.ticketRevenueSplit ?? rng(8, 16);
+      // Early game first fight is sooner (3-6 days out) so player gets into action quickly!
+      const isFirstFight = gameState.fightHistory.length === 0;
+      const daysOut = isFirstFight ? rng(3, 6) : rng(4, 12);
+
       return {
         id: `offer-${i}-${Date.now()}`,
         venue: venueTemplate.name,
-        venueCity: venueTemplate.city ?? '',
+        venueCity: venueTemplate.city && venueTemplate.city !== 'Unknown City' ? venueTemplate.city : '',
         prestige,
         isMainEvent: isMain,
-        basePurse: venueTemplate.basePurse ?? (prestige * 500 + rng(500, 2000)),
+        basePurse,
         ppvPoints: isMain ? rng(2, 8) : 0,
-        ticketRevenueSplit: venueTemplate.ticketRevenueSplit ?? rng(5, 15 + manager.negotiation * 2),
-        daysOut: rng(3, 14),
-        difficulty: rng(-1, 2),
+        ticketRevenueSplit: Math.min(45, rawGate + negGateBonus),
+        daysOut,
+        difficulty: isFirstFight ? rng(-1, 0) : rng(-1, 2),
       };
     });
   });
 
-  const [selectedOffer, setSelectedOffer] = useState<number | null>(null);
-  const [selectedFighter, setSelectedFighter] = useState<string | null>(null);
+  // Auto-select fighter if there's only 1 available for frictionless onboarding
+  const [selectedFighter, setSelectedFighter] = useState<string | null>(
+    availableFighters.length === 1 ? availableFighters[0].id : null,
+  );
+  const [selectedOffer, setSelectedOffer] = useState<number | null>(0);
 
   const handleBook = () => {
     if (selectedOffer === null || !selectedFighter) return;
@@ -69,80 +92,95 @@ export default function ContractPanel() {
     addFight(fight);
     pushDialog({
       speaker: 'PROMOTER',
-      text: `Fight booked! ${fighter.name} vs ${opponent.name} at ${offer.venue} in ${offer.daysOut} days. Don't let me down!`,
+      text: `BOUT SIGNED! ${fighter.name} vs ${opponent.name} at ${offer.venue} in ${offer.daysOut} days ($${offer.basePurse.toLocaleString()} base purse).\nKeep training or hustle the city until fight night!`,
     });
     setScreen('overworld');
   };
 
   return (
-    <div className="scanlines" style={{
-      position: 'fixed', inset: 0,
-      background: 'rgba(10, 10, 26, 0.97)',
-      zIndex: 40,
-      display: 'flex', flexDirection: 'column',
-      padding: 24,
-      fontFamily: '"Press Start 2P", monospace',
-      overflow: 'auto',
-    }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
-        <h2 style={{ fontSize: 14, color: '#d4a017', letterSpacing: 4 }}>BOOK A FIGHT</h2>
-        <button className="btn-outline" onClick={() => setScreen('overworld')}>✕ CLOSE</button>
+    <div className="scanlines game-panel">
+      <div className="game-panel-header">
+        <div>
+          <h2 className="game-panel-title">BOOK A FIGHT</h2>
+          <div className="game-panel-sub">
+            Gym Rep: {gameState.gym.reputation}%
+            {negBonusMult > 1 ? ` • Negotiation Bonus +${Math.round((negBonusMult - 1) * 100)}% Purse` : ''}
+          </div>
+        </div>
+        <button className="btn-outline" onClick={() => setScreen('overworld')}>
+          ✕ CLOSE
+        </button>
       </div>
 
+      <div className="game-panel-divider" />
+
       {/* Step 1: Pick your fighter */}
-      <div style={{ fontSize: 9, color: '#888', marginBottom: 8, letterSpacing: 2 }}>
-        1. SELECT YOUR FIGHTER
-      </div>
-      <div style={{ display: 'flex', gap: 8, marginBottom: 20, flexWrap: 'wrap' }}>
+      <div className="contract-section-label">1. SELECT YOUR FIGHTER</div>
+      <div style={{ display: 'flex', gap: 10, marginBottom: 22, flexWrap: 'wrap' }}>
         {availableFighters.length === 0 ? (
-          <div style={{ fontSize: 8, color: '#555' }}>No available fighters (all injured or booked)</div>
+          <div style={{ fontSize: 8, color: '#9ca3af' }}>
+            No available fighters right now (injured or already booked).
+          </div>
         ) : (
           availableFighters.map((f) => (
             <div
               key={f.id}
               onClick={() => setSelectedFighter(f.id)}
-              style={{
-                border: `2px solid ${selectedFighter === f.id ? '#d4a017' : '#333'}`,
-                padding: '8px 12px', cursor: 'pointer',
-                background: selectedFighter === f.id ? 'rgba(212,160,23,0.1)' : '#12122a',
-                fontSize: 8, color: selectedFighter === f.id ? '#f0d060' : '#aaa',
-              }}
+              className={`contract-fighter-chip${
+                selectedFighter === f.id ? ' contract-fighter-chip--active' : ''
+              }`}
             >
-              {f.name.split('"')[0].trim()} • {f.wins}W-{f.losses}L
+              <FighterAvatar
+                fighter={f}
+                size={40}
+                cornerColor={selectedFighter === f.id ? '#f0d060' : '#4b5563'}
+              />
+              <div>
+                <div style={{ fontSize: 8, color: selectedFighter === f.id ? '#f0d060' : '#e5e7eb' }}>
+                  {f.name.split('"')[0].trim()}
+                </div>
+                <div style={{ fontSize: 7, color: '#9ca3af', marginTop: 3 }}>
+                  {f.wins}W-{f.losses}L • HP {f.health}%
+                </div>
+              </div>
             </div>
           ))
         )}
       </div>
 
       {/* Step 2: Pick an offer */}
-      <div style={{ fontSize: 9, color: '#888', marginBottom: 8, letterSpacing: 2 }}>
-        2. SELECT FIGHT OFFER
-      </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 20 }}>
+      <div className="contract-section-label">2. SELECT FIGHT OFFER</div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 22 }}>
         {offers.map((offer, i) => (
           <div
             key={offer.id}
             onClick={() => setSelectedOffer(i)}
-            style={{
-              border: `2px solid ${selectedOffer === i ? '#d4a017' : '#333'}`,
-              padding: 12, cursor: 'pointer',
-              background: selectedOffer === i ? 'rgba(212,160,23,0.1)' : '#12122a',
-              display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-            }}
+            className={`game-card contract-offer-card${
+              selectedOffer === i ? ' contract-offer-card--active' : ''
+            }`}
           >
             <div>
-              <div style={{ fontSize: 9, color: '#d4a017', marginBottom: 2 }}>
-                {offer.venue}{offer.venueCity ? `, ${offer.venueCity}` : ''} {offer.isMainEvent ? '★ MAIN EVENT' : ''}
+              <div style={{ fontSize: 9, color: '#f0d060', marginBottom: 4 }}>
+                {offer.venue}
+                {offer.venueCity ? `, ${offer.venueCity}` : ''}{' '}
+                {offer.isMainEvent && <span style={{ color: '#4ade80' }}>★ MAIN EVENT</span>}
               </div>
-              <div style={{ fontSize: 7, color: '#888' }}>
-                Prestige: {'⭐'.repeat(Math.min(5, Math.ceil(offer.prestige / 2)))} •
-                In {offer.daysOut} days
+              <div style={{ fontSize: 7, color: '#9ca3af' }}>
+                Prestige: {'★'.repeat(Math.min(5, Math.ceil(offer.prestige / 2)))} • Fight in{' '}
+                <span style={{ color: '#e5e7eb' }}>{offer.daysOut} days</span> •{' '}
+                {offer.difficulty <= -1
+                  ? 'Favorable Matchup'
+                  : offer.difficulty === 0
+                    ? 'Even Matchup'
+                    : 'Tough Opponent'}
               </div>
             </div>
             <div style={{ textAlign: 'right' }}>
-              <div style={{ fontSize: 9, color: '#4ade80' }}>${offer.basePurse.toLocaleString()}</div>
-              <div style={{ fontSize: 7, color: '#888' }}>
-                {offer.ppvPoints > 0 ? `+${offer.ppvPoints}% PPV` : 'No PPV'} •
+              <div style={{ fontSize: 10, color: '#4ade80', marginBottom: 3 }}>
+                ${offer.basePurse.toLocaleString()}
+              </div>
+              <div style={{ fontSize: 7, color: '#9ca3af' }}>
+                {offer.ppvPoints > 0 ? `+${offer.ppvPoints}% PPV · ` : ''}
                 {offer.ticketRevenueSplit}% gate
               </div>
             </div>
@@ -152,9 +190,11 @@ export default function ContractPanel() {
 
       {/* Book button */}
       {selectedOffer !== null && selectedFighter && (
-        <button className="btn-gold" onClick={handleBook}>
-          BOOK FIGHT ▶
-        </button>
+        <div>
+          <button className="btn-gold" onClick={handleBook}>
+            SIGN BOUT CONTRACT ▶
+          </button>
+        </div>
       )}
     </div>
   );

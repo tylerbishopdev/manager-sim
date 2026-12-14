@@ -1,22 +1,41 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 
 interface Props {
   onStart: () => void;
+  onContinue?: () => void;
+  hasSave?: boolean;
+  saveSummary?: { managerName: string; day: number; money: number } | null;
   onAdmin?: () => void;
 }
 
-export default function TitleScreen({ onStart, onAdmin }: Props) {
+export default function TitleScreen({
+  onStart,
+  onContinue,
+  hasSave = false,
+  saveSummary,
+  onAdmin,
+}: Props) {
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [showMenu, setShowMenu] = useState(false);
 
-  const menuItems = [
-    { label: 'NEW GAME', action: onStart, enabled: true },
-    { label: 'CONTINUE', action: undefined, enabled: false },
-    { label: 'GAME BUILDER', action: onAdmin, enabled: !!onAdmin },
-  ];
+  const menuItems = useMemo(
+    () => [
+      { label: 'NEW GAME', sub: undefined, action: onStart, enabled: true },
+      {
+        label: 'CONTINUE',
+        sub: saveSummary
+          ? `${saveSummary.managerName} · DAY ${saveSummary.day} · $${saveSummary.money.toLocaleString()}`
+          : undefined,
+        action: onContinue,
+        enabled: hasSave && Boolean(onContinue),
+      },
+      { label: 'GAME BUILDER', sub: undefined, action: onAdmin, enabled: Boolean(onAdmin) },
+    ],
+    [onStart, onContinue, hasSave, saveSummary, onAdmin],
+  );
 
   useEffect(() => {
-    const t = setTimeout(() => setShowMenu(true), 1200);
+    const t = setTimeout(() => setShowMenu(true), 800);
     return () => clearTimeout(t);
   }, []);
 
@@ -32,7 +51,7 @@ export default function TitleScreen({ onStart, onAdmin }: Props) {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [showMenu, selectedIdx, onStart, onAdmin]);
+  }, [showMenu, selectedIdx, menuItems]);
 
   return (
     <div className="scanlines title-screen">
@@ -66,9 +85,21 @@ export default function TitleScreen({ onStart, onAdmin }: Props) {
                 if (item.enabled && item.action) item.action();
               }}
               onMouseEnter={() => setSelectedIdx(i)}
-              style={{ opacity: item.enabled ? 1 : 0.4 }}
+              style={{ opacity: item.enabled ? 1 : 0.4, textAlign: 'center' }}
             >
-              {item.label}
+              <div>{item.label}</div>
+              {item.sub && (
+                <div
+                  style={{
+                    fontSize: 7,
+                    color: '#a3a8c3',
+                    marginTop: 5,
+                    letterSpacing: 0.5,
+                  }}
+                >
+                  {item.sub}
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -82,7 +113,7 @@ export default function TitleScreen({ onStart, onAdmin }: Props) {
       )}
 
       {/* Version */}
-      <div className="title-version">v0.1.0</div>
+      <div className="title-version">v0.2.0</div>
     </div>
   );
 }

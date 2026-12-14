@@ -208,16 +208,65 @@ export interface WorldState {
   npcPositions: Record<string, { x: number; y: number }>;
 }
 
+// ── Phone Apps & Story / Missions ────────────────────────
+
+export type PhoneAppId =
+  | 'fights'
+  | 'gym'
+  | 'train'
+  | 'scout'
+  | 'office'
+  | 'promoter'
+  | 'visit'
+  | 'contracts'
+  | 'forward';
+
+export type PhoneCallId =
+  | 'wife_kickoff'
+  | 'wife_after_first_win'
+  | 'wife_after_first_loss'
+  | 'wife_rent_warning'
+  | 'wife_first_sponsor';
+
+export type StoryMissionId =
+  | 'answer_wife_call'
+  | 'first_training'
+  | 'book_first_fight'
+  | 'early_hustle_or_scout'
+  | 'win_first_fight'
+  | 'wife_checkin_call'
+  | 'land_first_sponsor'
+  | 'sign_second_fighter'
+  | 'upgrade_gym_lvl2'
+  | 'get_ranked_fighter'
+  | 'title_contender';
+
+export interface StoryState {
+  chapter: number;
+  activeMissionId: StoryMissionId | null;
+  completedMissions: StoryMissionId[];
+  flags: Record<string, boolean | number | string>;
+  bannerCollapsed: boolean;
+  activePhoneCall: PhoneCallId | null;
+  callHistory: PhoneCallId[];
+}
+
 // ── Root Game State ──────────────────────────────────────
 
 export type GameScreen = 'overworld' | 'roster' | 'fight' | 'finance' | 'scout' | 'contract' | 'dialog' | 'event' | 'prefight' | 'postfight';
 
 export interface GameState {
+  saveVersion?: number;
   day: number;
   week: number;
   money: number;
   totalEarnings: number;
   totalSpent: number;
+
+  // Daily action economy
+  actionPoints: number;
+  maxActionPoints: number;
+  dailyActionsUsed: string[];
 
   fighters: Fighter[];
   schedule: ScheduledFight[];
@@ -230,6 +279,9 @@ export interface GameState {
   activeScreen: GameScreen;
   dialogQueue: DialogMessage[];
 
+  // Storyline & mission progression
+  story: StoryState;
+
   // Career stats
   championsWon: number;
   fightHistory: FightOutcome[];
@@ -238,8 +290,19 @@ export interface GameState {
   scenarioHistory: Record<string, number>;
 }
 
+export interface DialogChoice {
+  label: string;
+  action: string;
+  effects?: import('./admin').ScenarioEffect[];
+  targetFighterId?: string;
+  followUpText?: string;
+  followUpSpeaker?: string;
+  storyFlag?: { key: string; value: boolean | number | string };
+}
+
 export interface DialogMessage {
   speaker: string;
   text: string;
-  choices?: { label: string; action: string }[];
+  portrait?: string;
+  choices?: DialogChoice[];
 }
